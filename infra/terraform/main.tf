@@ -49,6 +49,16 @@ resource "aws_security_group" "node" {
     protocol    = "tcp"
     cidr_blocks = [var.admin_cidr]
   }
+  dynamic "ingress" {
+    for_each = var.ssh_public_key == null ? [] : [var.ssh_public_key]
+    content {
+      description = "SSH from the operator using the configured key"
+      from_port   = 22
+      to_port     = 22
+      protocol    = "tcp"
+      cidr_blocks = [var.admin_cidr]
+    }
+  }
   egress {
     from_port   = 0
     to_port     = 0
@@ -123,9 +133,15 @@ resource "aws_iam_instance_profile" "node" {
   name_prefix = "${var.project}-"
   role        = aws_iam_role.node.name
 }
+resource "aws_key_pair" "operator" {
+  count           = var.ssh_public_key == null ? 0 : 1
+  key_name_prefix = "${var.project}-operator-"
+  public_key      = trimspace(var.ssh_public_key)
+}
 resource "aws_instance" "node" {
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
+  key_name                    = var.ssh_public_key == null ? null : aws_key_pair.operator[0].key_name
   subnet_id                   = aws_subnet.public.id
   vpc_security_group_ids      = [aws_security_group.node.id]
   iam_instance_profile        = aws_iam_instance_profile.node.name

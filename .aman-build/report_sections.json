@@ -1,0 +1,946 @@
+[
+  {
+    "title": "Project context and motivation",
+    "paragraphs": [
+      "School attendance offers a compact but meaningful setting for studying deployment automation. A teacher must record a student's presence for a particular class, date and session. The system must reject unauthorized writes, avoid duplicate entries and preserve evidence of who submitted each record. These requirements connect application behavior with database integrity and operational reliability.",
+      "The available implementation is an educational application using synthetic student and class data. FastAPI exposes the application interface, while a browser frontend supports attendance entry and review. A local launcher uses SQLite for a quick demonstration. The container deployment uses PostgreSQL and adds a reverse proxy, persistent volumes and health checks. These modes serve different learning purposes and should be identified explicitly during a demonstration.",
+      "The infrastructure component describes an AWS environment in Terraform. It creates a network, a server running K3s, access permissions and a database-backup bucket. This makes the project relevant to infrastructure as code: the provisioned resources have readable definitions, input validation and dependency relationships rather than an undocumented sequence of console operations.",
+      "This report examines the supplied implementation and identifies the work still needed for wider INT333 coverage. It does not claim that the project already implements Puppet, Ansible, Nagios or two independently deployable business services. Those items appear as proposed extensions. The intended contribution is a traceable explanation of a working local application and its infrastructure design, together with a realistic route to a stronger course submission."
+    ],
+    "rows": null,
+    "code": null,
+    "sources": "README.md; app/main.py; scripts/run-local.sh; infra/terraform/main.tf"
+  },
+  {
+    "title": "Problem statement, objectives and scope",
+    "paragraphs": [
+      "Manual attendance records can become inconsistent when several copies of a register exist or when a user submits the same entry repeatedly. A deployment also becomes difficult to reproduce when packages, secrets and server settings depend on memory. The project addresses both concerns by combining validation at the API and database layers with version-controlled deployment definitions.",
+      "The application objective is to permit an assigned teacher to record attendance and inspect relevant records. The infrastructure objective is to describe the AWS foundation through Terraform and expose useful deployment outputs. The operational objective is to provide health checks, logs and recovery procedures that make failures understandable. These objectives are observable through endpoint behavior, configuration inspection and controlled demonstrations.",
+      "The current scope includes synthetic data, token-based demo authentication, class ownership checks, batch attendance, CSV export, audit records and deployment configurations. It excludes a complete university information system, real student identity integration, timetable management, fee collection and production availability guarantees. No real student records are necessary for the assessment.",
+      "Success should depend on evidence rather than the number of tools named. A complete demonstration should connect an input or change to a visible outcome: an unauthorized request receives a rejection, a reviewed infrastructure plan shows intended resources, or a database outage changes readiness. Course-specific extensions should have their own evidence and should not be described as completed merely because they appear in a design diagram."
+    ],
+    "rows": [
+      [
+        "Objective",
+        "Observable acceptance condition"
+      ],
+      [
+        "Attendance integrity",
+        "One record per student, class, date and session"
+      ],
+      [
+        "Repeatable infrastructure",
+        "Reviewed Terraform configuration and plan"
+      ],
+      [
+        "Operational visibility",
+        "Health/readiness behavior and interpretable logs"
+      ],
+      [
+        "Academic traceability",
+        "Implemented and proposed features identified separately"
+      ]
+    ],
+    "code": null,
+    "sources": "app/main.py; tests/test_api.py; infra/terraform/*.tf; supplied INT333 syllabus"
+  },
+  {
+    "title": "Functional and operational requirements",
+    "paragraphs": [
+      "The primary actor is a teacher assigned to a class. A valid request supplies a student identifier, attendance date, session and present/absent value. The backend authenticates the caller, checks ownership and confirms class membership before attempting a write. Students may use a demo token for permitted reads, but their token does not grant attendance-write permission.",
+      "The batch interface accepts multiple attendance items for one date and session. It validates membership and duplicate identifiers, then uses one database transaction for the operation. A failed item should leave the batch without partial attendance or audit inserts. Export and operations endpoints add useful demonstration paths beyond a simple create-only API.",
+      "Operational requirements include a persistent database, a separate readiness signal, restricted exposure and recoverable deployment changes. The application should return an identifiable request ID in responses and expose metrics suitable for collection. Credentials should come from the environment or a Kubernetes Secret rather than from committed production values.",
+      "The academic requirement is broader than an application feature list. INT333 covers configuration management with Puppet and Ansible, Nagios monitoring and Terraform provisioning. The supplied PDF does not prescribe a minimum microservice count. A separately communicated requirement for two microservices must therefore be assessed alongside the syllabus rather than attributed to it."
+    ],
+    "rows": [
+      [
+        "Area",
+        "Current requirement or constraint"
+      ],
+      [
+        "Input validation",
+        "Valid dates, nonempty sessions and valid student membership"
+      ],
+      [
+        "Authorization",
+        "Assigned teachers control attendance writes"
+      ],
+      [
+        "Persistence",
+        "PostgreSQL for the container deployment"
+      ],
+      [
+        "Infrastructure",
+        "AWS resources defined through Terraform"
+      ],
+      [
+        "Assessment",
+        "Demonstrate behavior and retain genuine evidence"
+      ]
+    ],
+    "code": null,
+    "sources": "app/main.py; compose.yaml; supplied INT333 syllabus, pages 1-2"
+  },
+  {
+    "title": "Repository structure and technology choices",
+    "paragraphs": [
+      "The repository separates application code from infrastructure and operational assets. The app directory contains the FastAPI implementation and static browser files. Tests exercise permissions, transactions and operational behavior. The requirements files record dependency constraints and resolved packages. This organization helps a reviewer locate an implementation claim without searching unrelated deployment files.",
+      "Docker packages the application into a repeatable runtime. Compose describes a local PostgreSQL application stack, while the k8s directory describes workloads for Kubernetes. K3s provides the Kubernetes distribution on the Terraform-managed EC2 node. These tools occupy different layers: Docker builds the image, Kubernetes schedules containers, and Terraform creates the AWS resources underneath them.",
+      "The scripts directory contains convenience launchers, deployment helpers and backup/restore procedures. GitHub Actions connects checks with image publication and optional SSM deployment. Monitoring configuration adds Prometheus collection and Grafana provisioning for the Compose path. It should not be assumed that the same monitoring stack automatically exists in the AWS Kubernetes deployment.",
+      "Some README descriptions lag behind the implementation. For example, the current application exposes metrics and the workflow defines PostgreSQL integration tests. This report prioritizes source files for implemented behavior and treats documentation discrepancies as maintenance work. The reviewed Git revision is 451572c, with the working tree used for this report inspected on 7 December 2026."
+    ],
+    "rows": [
+      [
+        "Location",
+        "Responsibility"
+      ],
+      [
+        "app/",
+        "Backend and browser UI"
+      ],
+      [
+        "infra/terraform/",
+        "AWS provisioning and startup template"
+      ],
+      [
+        "k8s/",
+        "Application, database, ingress and network policy"
+      ],
+      [
+        "scripts/",
+        "Launch, deploy, smoke test, backup and restore"
+      ],
+      [
+        ".github/workflows/",
+        "Automated checks, release and optional deployment"
+      ]
+    ],
+    "code": null,
+    "sources": "Repository tree; requirements.in; Dockerfile; .github/workflows/ci.yml; README.md"
+  },
+  {
+    "title": "Current system architecture",
+    "paragraphs": [
+      "The current application is a single deployable FastAPI backend. Its routes cover users, classes, attendance and operational information, and it serves the frontend from the same application. This is a compact architecture suitable for explaining the business workflow and deployment layers. It does not yet demonstrate two autonomous business microservices.",
+      "In local Compose, the browser reaches Caddy over HTTPS on localhost port 8443. Caddy forwards requests to the API on internal port 8000, and the API connects to PostgreSQL on port 5432. The database uses a named volume. Neither the application port nor the database port appears as a directly published host port in the Compose definition.",
+      "The intended cloud path differs. Terraform creates one EC2 node and installs K3s. Kubernetes ingress uses Traefik and the hostname school.local to forward to the school-api service. That service selects API pods, which connect to the database service. HTTPS depends on a separately supplied school-tls Secret and suitable hostname resolution.",
+      "The architecture has a clear availability limitation. Two API replicas share the same node, and the database has one instance. Pod replacement can recover from some container failures, but the design cannot maintain availability through loss of the entire node. The report therefore distinguishes workload redundancy from independent infrastructure failure domains."
+    ],
+    "rows": [
+      [
+        "Deployment mode",
+        "Request path"
+      ],
+      [
+        "Manual local demo",
+        "Browser, FastAPI, SQLite"
+      ],
+      [
+        "Docker Compose",
+        "Browser, Caddy, FastAPI, PostgreSQL"
+      ],
+      [
+        "AWS/K3s design",
+        "Operator, Traefik, school-api pods, PostgreSQL"
+      ],
+      [
+        "Availability boundary",
+        "One EC2 node for the cloud workload"
+      ]
+    ],
+    "code": null,
+    "sources": "app/main.py; compose.yaml; Caddyfile; k8s/app.yaml; k8s/ingress.yaml; k8s/database.yaml"
+  },
+  {
+    "title": "Database model and transaction design",
+    "paragraphs": [
+      "The database represents users, classes, students, attendance and audit events. A user record stores an identifier, role and hash of a demo bearer token. A class identifies its assigned teacher. A student belongs to a class. Attendance joins those identifiers with a date, session, present/absent flag and the recording teacher.",
+      "The attendance uniqueness constraint combines student_id, class_id, day and session. This is important because API-only duplicate checks can race when requests arrive at nearly the same time. The database resolves conflicting inserts, and the application translates an integrity error into HTTP 409. The automated concurrent-write test expects one successful request and one conflict.",
+      "Attendance and its audit insertion use engine.begin(), so the database commits them together or rolls them back together. The batch operation applies the same transaction boundary across the submitted list. Session normalization trims whitespace and converts case before insertion, reducing accidental duplication caused by differently formatted session strings.",
+      "Schema creation currently occurs during application startup using CREATE TABLE IF NOT EXISTS. PostgreSQL startup uses an advisory transaction lock to coordinate initialization across replicas. This is useful for the demonstration, but it is not a schema migration framework. Production changes would need versioned migrations and a review of separate schema-owner and runtime privileges. The audit table also serves a limited demo purpose rather than a complete tamper-resistant compliance record."
+    ],
+    "rows": [
+      [
+        "Entity",
+        "Principal relationship or rule"
+      ],
+      [
+        "users",
+        "Role and unique token hash"
+      ],
+      [
+        "classes",
+        "Teacher assignment"
+      ],
+      [
+        "students",
+        "Class membership"
+      ],
+      [
+        "attendance",
+        "Unique student/class/day/session"
+      ],
+      [
+        "audit",
+        "Actor, action, student and recorded timestamp"
+      ]
+    ],
+    "code": null,
+    "sources": "app/main.py, SCHEMA, lifespan, attendance and batch_attendance; tests/test_api.py"
+  },
+  {
+    "title": "API behavior and validation",
+    "paragraphs": [
+      "The API exposes both application and operational endpoints. GET /classes and GET /classes/{class_id}/students support class selection and roster loading. Attendance routes support individual creation, batch creation, retrieval and CSV export. Additional routes expose the current caller, teacher audit information and operations summaries.",
+      "Authentication parses the Authorization header as a bearer token and looks up its SHA-256 hash. Missing or invalid credentials produce HTTP 401. A valid identity with insufficient attendance permissions receives HTTP 403. Invalid class membership or malformed batch content produces HTTP 422, while a duplicate attendance write produces HTTP 409. A successful create returns HTTP 201.",
+      "The batch schema limits a request to between one and one hundred entries. The handler rejects repeated student identifiers and confirms that the submitted students belong to the selected class. This keeps a single batch coherent and makes it easier to explain why an all-or-nothing transaction is appropriate.",
+      "Validation behavior should be demonstrated with representative requests rather than inferred solely from the browser UI. A browser can hide controls, but an independent client can still call endpoints. Authorization and integrity checks therefore belong on the server. A suitable presentation includes one accepted write, one denied write and one duplicate rejection, with the token value hidden from any public recording."
+    ],
+    "rows": [
+      [
+        "Example endpoint",
+        "Purpose"
+      ],
+      [
+        "POST /classes/{id}/attendance",
+        "Record one attendance entry"
+      ],
+      [
+        "POST /classes/{id}/attendance/batch",
+        "Record a validated batch"
+      ],
+      [
+        "GET /classes/{id}/attendance.csv",
+        "Export a class session"
+      ],
+      [
+        "GET /health and /ready",
+        "Process and dependency health"
+      ],
+      [
+        "GET /metrics",
+        "Prometheus-format measurements"
+      ]
+    ],
+    "code": null,
+    "sources": "app/main.py, route definitions; tests/test_api.py"
+  },
+  {
+    "title": "Browser workflow and demo authentication",
+    "paragraphs": [
+      "The browser frontend provides a convenient way to demonstrate the backend. A teacher connects using a demo token, selects a class, chooses a date and session, and records present or absent values for the roster. Refreshing the page can confirm that a successful submission survives a new browser request rather than existing only in frontend memory.",
+      "The local launcher supplies explicit synthetic demo tokens and a SQLite database path. These values simplify a controlled classroom demonstration, but they should not become real production credentials. The Docker path instead reads values from the environment, and the Kubernetes helper creates a Secret from the supplied environment file. The report intentionally omits private environment values.",
+      "Token hashes reside in the database, while startup reseeds them from environment settings. Consequently, rotating a token requires updating the environment and restarting the application. This approach lacks user-managed password flows, single sign-on, account recovery and short-lived identity tokens. Its purpose is to make authorization behavior understandable without building a complete identity provider.",
+      "During explanation, distinguish successful authentication from authorization. Teacher two can hold a valid token and still lack permission to modify teacher one's class. The student token can be valid while attendance writes remain forbidden. These cases are more informative than showing only a missing-token error, because they demonstrate the relationship between identity, role and resource ownership."
+    ],
+    "rows": [
+      [
+        "Demonstration",
+        "Expected observation"
+      ],
+      [
+        "Assigned teacher",
+        "Attendance write can succeed"
+      ],
+      [
+        "Other teacher",
+        "Write to unassigned class is denied"
+      ],
+      [
+        "Student",
+        "Attendance write is denied"
+      ],
+      [
+        "Repeated submission",
+        "Duplicate session entry is rejected"
+      ]
+    ],
+    "code": null,
+    "sources": "app/static/index.html; app/static/app.js; app/main.py; scripts/run-local.sh; scripts/k8s-secret.py"
+  },
+  {
+    "title": "Container image and Compose deployment",
+    "paragraphs": [
+      "The Dockerfile uses a multi-stage build. The first stage produces dependency wheels, and the runtime stage installs those wheels into a Python 3.12 slim image. The resulting container copies the application, switches to user 10001 and starts Uvicorn on port 8000. Running the application as a non-root user reduces unnecessary privileges inside the container.",
+      "Compose defines three supporting runtime components: PostgreSQL, the application and Caddy. The database uses a readiness command and a persistent named volume. The application waits for the database health condition and has its own HTTP readiness check. Caddy publishes only 127.0.0.1:8443, which keeps this demonstration bound to the local machine.",
+      "The distinction between image construction and runtime configuration matters. The image contains the application and libraries. Environment values supply the database connection and demo identities at runtime. A released image can therefore remain unchanged while deployment-specific settings differ. Version and digest information make it easier to identify the exact code that a deployment uses.",
+      "Restart policies do not prove end-to-end recovery. A container marked unhealthy can remain running, and a persistent database fault may require operator diagnosis. The Compose recovery script tests readiness through the proxy, exercises the API, performs a restore comparison and injects a controlled database outage. Those scripted checks require an actual Docker run before they can be reported as successful."
+    ],
+    "rows": null,
+    "code": "docker compose up --build -d\ndocker compose ps\ncurl -k https://localhost:8443/ready\ndocker compose logs --tail=100 app db proxy",
+    "sources": "Dockerfile; compose.yaml; Caddyfile; scripts/ci-compose.sh; docs/runbook.md"
+  },
+  {
+    "title": "Kubernetes application workloads",
+    "paragraphs": [
+      "The school-api Deployment requests two replicas and uses a rolling update strategy. maxUnavailable is zero and maxSurge is one, so a normal rollout attempts to keep existing API capacity while creating a replacement pod. A revision history limit retains earlier deployment revisions, and a PodDisruptionBudget requests at least one available API pod during applicable voluntary disruptions.",
+      "The workload defines startup, readiness and liveness probes. Startup gives initialization time before routine health evaluation. Readiness checks /ready so database failure can prevent traffic from reaching an unready pod. Liveness checks /health so dependency failure does not automatically imply that the API process itself needs restarting. The automated readiness test verifies this distinction at the application layer.",
+      "Security settings disable service-account-token automount, require a non-root user, drop Linux capabilities and disallow privilege escalation. The root filesystem is read-only, with an emptyDir mounted at /tmp for temporary writes. CPU and memory requests and limits provide explicit scheduling and runtime constraints.",
+      "These settings are workload controls rather than a complete availability design. A rolling update may still fail because the image cannot be pulled, secrets are missing, the database is unready or the single node lacks spare capacity. The demonstration should show rollout status and pod events where relevant, while avoiding the claim that two replicas on one server guarantee continuous service."
+    ],
+    "rows": [
+      [
+        "Control",
+        "Configured behavior"
+      ],
+      [
+        "Replicas",
+        "2 API pods"
+      ],
+      [
+        "Rolling update",
+        "0 unavailable, 1 surge"
+      ],
+      [
+        "Readiness",
+        "Database-aware /ready endpoint"
+      ],
+      [
+        "Liveness",
+        "Process /health endpoint"
+      ],
+      [
+        "Container privileges",
+        "Non-root, read-only root, capabilities dropped"
+      ]
+    ],
+    "code": null,
+    "sources": "k8s/app.yaml; app/main.py; tests/test_api.py"
+  },
+  {
+    "title": "Kubernetes database, ingress and isolation",
+    "paragraphs": [
+      "PostgreSQL runs as a single-replica StatefulSet with a stable pod identity. A headless database Service selects the database pod. The container reads the database password from school-secrets and mounts a persistent volume claim at the PostgreSQL data directory. The requested claim size is 5 GiB.",
+      "The storage manifest does not name a managed external database or a storage class. On the intended K3s setup, the actual default provisioner determines how the claim is backed. A persistent claim preserves data across ordinary pod replacement when the underlying storage remains available, but it does not automatically preserve data after EC2 replacement or root-volume loss.",
+      "Ingress selects the Traefik class and the school.local hostname, routing requests to school-api on port 8000. The manifest refers to a TLS Secret called school-tls. Terraform does not create that certificate or configure the operator's hostname resolution, so these are explicit first-deployment prerequisites.",
+      "The database NetworkPolicy admits incoming PostgreSQL connections from pods carrying the school-api label. It narrows database access within the relevant policy context, but the project does not define a full default-deny policy set for every pod. Policy enforcement must also be verified in the target cluster. The report treats the manifest as configuration evidence, with a live connectivity demonstration still needed."
+    ],
+    "rows": [
+      [
+        "Resource",
+        "Purpose and limitation"
+      ],
+      [
+        "StatefulSet db",
+        "One PostgreSQL instance"
+      ],
+      [
+        "PersistentVolumeClaim",
+        "5 GiB requested, backing depends on provisioner"
+      ],
+      [
+        "Ingress school",
+        "Traefik route for school.local"
+      ],
+      [
+        "TLS Secret school-tls",
+        "Required separately"
+      ],
+      [
+        "NetworkPolicy",
+        "Restricts database ingress to API-labelled pods"
+      ]
+    ],
+    "code": null,
+    "sources": "k8s/database.yaml; k8s/ingress.yaml; k8s/network-policy.yaml; infra/terraform/main.tf"
+  },
+  {
+    "title": "Terraform architecture and project role",
+    "paragraphs": [
+      "Terraform is the central infrastructure component of this project. The configuration declares AWS resources through HashiCorp Configuration Language. An AWS provider supplies the resource types and communicates with the cloud APIs. The operator supplies provisioning credentials separately from the instance role that the deployed server later uses.",
+      "A useful workflow begins with initialization, continues with configuration validation and a proposed execution plan, then applies reviewed changes. Terraform state records the relationship between declared resource addresses and actual objects. The purpose is to manage infrastructure changes consistently rather than reproduce every console click manually.",
+      "In this repository, Terraform creates the VPC, public subnet, internet gateway, route table, security group, IAM role and policies, instance profile, EC2 instance and S3 backup controls. It also renders an EC2 startup script. Kubernetes manifests remain responsible for the application workloads, and separate deployment scripts create or update those workloads.",
+      "The boundary is important for a viva. A successful Terraform operation would show that the cloud resource operations completed; it would not alone prove that K3s finished installation, the application image is reachable or the database is ready. Operational checks must follow. The reviewed configuration is a single root module, organized across files for readability, with reusable child modules left as an improvement."
+    ],
+    "rows": [
+      [
+        "Layer",
+        "Owner in the current design"
+      ],
+      [
+        "AWS infrastructure",
+        "Terraform and AWS provider"
+      ],
+      [
+        "Node bootstrap",
+        "EC2 user-data shell template"
+      ],
+      [
+        "Application resources",
+        "Kubernetes manifests"
+      ],
+      [
+        "Image release",
+        "GitHub Actions"
+      ],
+      [
+        "Application update",
+        "SSM command and kubectl rollout"
+      ]
+    ],
+    "code": null,
+    "sources": "infra/terraform/*.tf; cloud-init.sh.tftpl; .github/workflows/ci.yml; HashiCorp, Terraform State, https://developer.hashicorp.com/terraform/language/state"
+  },
+  {
+    "title": "Terraform files, variables and version control",
+    "paragraphs": [
+      "The configuration separates provider settings, inputs, resources and outputs into versions.tf, variables.tf, main.tf and outputs.tf. Terraform reads the directory as one module; the filenames do not impose execution order. The cloud-init template supplies server initialization content, and the example tfvars file shows the values an operator must prepare.",
+      "The Terraform version constraint allows versions from 1.6 up to, but excluding, 2.0. The AWS provider constraint is ~> 6.0, while the checked-in provider lock file selects 6.73.0 and records package checksums. The workflow separately requests a Terraform version through setup-terraform. A real CI run is needed to confirm that configured tool version is obtainable and compatible.",
+      "Inputs include region, project, admin_cidr, instance_type and k3s_version. Region defaults to ap-south-1, the project to schoolroom and the instance type to t3.medium. The operator must supply an admin IPv4 address in /32 notation and an explicitly formatted K3s release. Project-name validation constrains the naming format, while K3s validation checks syntax rather than release support.",
+      "The example address is documentation data and must be replaced. Private tfvars files, plans and state are ignored by Git. This protects routine source control from accidental sensitive values, but ignoring a file is not encryption or access control. The operator must still protect the working directory and any copied plans or backups."
+    ],
+    "rows": null,
+    "code": "region        = \"ap-south-1\"\nproject       = \"schoolroom\"\nadmin_cidr    = \"<operator-public-ip>/32\"\ninstance_type = \"t3.medium\"\nk3s_version   = \"<verified-pinned-release>\"",
+    "sources": "infra/terraform/versions.tf; variables.tf; terraform.tfvars.example; .terraform.lock.hcl; .gitignore"
+  },
+  {
+    "title": "Terraform networking resources",
+    "paragraphs": [
+      "The VPC uses the private IPv4 range 10.20.0.0/16 and enables DNS support and hostnames. A public subnet uses 10.20.1.0/24 in the first available availability zone returned by the data source. Automatic public IPv4 assignment allows the EC2 node to receive an address suitable for the intended operator access and outbound internet path.",
+      "An internet gateway attaches to the VPC. The public route table defines 0.0.0.0/0 through that gateway, and a route-table association attaches it to the subnet. Each resource reference contributes to Terraform's dependency graph. The configuration therefore expresses relationships among network objects rather than relying on their text order.",
+      "The network layout is intentionally small. It does not create private subnets, a NAT gateway, multiple availability zones or an AWS load balancer. The single node obtains software and images using outbound connectivity. The security group determines which unsolicited inbound connections reach the node, so public routing should not be confused with unrestricted port exposure.",
+      "For a live demonstration, explain both the address ranges and the traffic policy. An allowed HTTPS request must originate within admin_cidr, reach the node and match the Kubernetes ingress host and TLS setup. A failure can occur at routing, security-group, DNS, TLS or workload layers. Terraform outputs a public IP, but that output alone does not confirm the entire application path."
+    ],
+    "rows": [
+      [
+        "Terraform resource",
+        "Configuration purpose"
+      ],
+      [
+        "aws_vpc.main",
+        "10.20.0.0/16 network and DNS settings"
+      ],
+      [
+        "aws_subnet.public",
+        "10.20.1.0/24 and public address assignment"
+      ],
+      [
+        "aws_internet_gateway.main",
+        "Internet gateway attachment"
+      ],
+      [
+        "aws_route_table.public",
+        "Default IPv4 route"
+      ],
+      [
+        "aws_route_table_association.public",
+        "Applies the route table to the subnet"
+      ]
+    ],
+    "code": null,
+    "sources": "infra/terraform/main.tf, VPC, subnet, gateway, route table and association resources"
+  },
+  {
+    "title": "Terraform IAM, security group and encryption",
+    "paragraphs": [
+      "The EC2 node role trusts the ec2.amazonaws.com service to assume it. An instance profile attaches that role to the EC2 instance. The managed AmazonSSMManagedInstanceCore policy supports Systems Manager operations, while an inline policy grants bucket listing and object reads/writes under the database prefix of the backup bucket.",
+      "These permissions apply to the deployed node. They are different from the operator's Terraform provisioning credentials and the GitHub Actions role used for deployment. The repository does not create the latter OIDC role. An authorized user also needs appropriate permissions to initiate SSM sessions or send deployment commands; attaching a role to EC2 does not grant every human access.",
+      "The security group permits inbound TCP 443 only from admin_cidr. It does not open SSH port 22. All outbound protocols and destinations remain allowed. This supports package installation and AWS service communication, but broad egress is a documented limitation rather than a least-privilege network policy.",
+      "The root disk uses encryption, and instance metadata requires IMDSv2 with response hop limit one. The S3 configuration separately enables AES256 encryption, public-access blocking and a deny policy for insecure transport. These are useful controls, but they do not replace secure application identities, tested recovery or a review of access to state and secrets."
+    ],
+    "rows": [
+      [
+        "Control",
+        "Current setting"
+      ],
+      [
+        "Inbound access",
+        "HTTPS from one operator IPv4 address"
+      ],
+      [
+        "Node AWS permissions",
+        "SSM plus scoped backup object access"
+      ],
+      [
+        "Root storage",
+        "Encrypted gp3 volume"
+      ],
+      [
+        "Metadata",
+        "IMDSv2 required, hop limit 1"
+      ],
+      [
+        "Backup storage",
+        "Encryption, versioning and public-access blocking"
+      ]
+    ],
+    "code": null,
+    "sources": "infra/terraform/main.tf, security group, IAM, metadata, root volume and S3 resources"
+  },
+  {
+    "title": "EC2 provisioning and startup automation",
+    "paragraphs": [
+      "The Ubuntu AMI data source chooses the most recent matching Canonical Ubuntu 24.04 amd64 image. The EC2 resource places the chosen instance type in the public subnet, attaches the security group and assigns the IAM instance profile. Its root block device requests 30 GiB of encrypted gp3 storage.",
+      "Terraform renders cloud-init.sh.tftpl using the selected K3s version and passes it as user data. The script enables strict shell error handling, installs utility packages and AWS CLI, starts the SSM agent snap and downloads the K3s installer. K3s installation enables secrets encryption and restricts kubeconfig permissions to mode 600.",
+      "This bootstrap installs the cluster foundation; it does not copy the application repository, create app secrets, supply an ingress certificate or run the first application deployment. The operator must check cloud-init completion, SSM availability and K3s health before relying on the node. EC2 creation and successful application startup are distinct observations.",
+      "The current AMI choice trades convenience for changing future plans. A newer matching AMI can alter a later plan even if the HCL stays the same. user_data_replace_on_change also requests replacement when startup data changes. Since database storage may depend on the node, replacement must follow a backup and recovery decision. A production-oriented extension would control AMI upgrades and move durable data beyond the disposable node lifecycle."
+    ],
+    "rows": null,
+    "code": "user_data = templatefile(\n  \"${path.module}/cloud-init.sh.tftpl\",\n  { k3s_version = var.k3s_version }\n)\nuser_data_replace_on_change = true",
+    "sources": "infra/terraform/main.tf, aws_ami.ubuntu and aws_instance.node; cloud-init.sh.tftpl"
+  },
+  {
+    "title": "Terraform dependencies and resource lifecycle",
+    "paragraphs": [
+      "Terraform builds dependencies from references among resources and data sources. For example, assigning aws_vpc.main.id to a subnet's vpc_id means that the subnet depends on the VPC identity. The instance similarly references the subnet, security group, AMI and instance profile. This makes infrastructure relationships explicit and reviewable.",
+      "The node resource also uses depends_on for the public route-table association and SSM policy attachment. These prerequisites are useful because their operational importance is not fully captured by the node's ordinary attribute references. The extra dependency requests an order for API operations, while post-provisioning checks must still establish service readiness.",
+      "The S3 bucket illustrates another lifecycle concern. force_destroy is false, so a nonempty bucket can block automated removal. Versioning means historical object versions also matter during cleanup. This setting reduces accidental emptying through destroy, but it is not a comprehensive retention or deletion-protection policy.",
+      "A plan can propose additions, updates or replacements. Review must identify the effect on both compute and data before apply. Renaming Terraform resource addresses during refactoring can also require a managed state move. The report does not supply a real plan count because no AWS plan was executed for this documentation task. The resource definitions, rather than invented console output, provide the current evidence."
+    ],
+    "rows": null,
+    "code": "resource \"aws_subnet\" \"public\" {\n  vpc_id     = aws_vpc.main.id\n  cidr_block = \"10.20.1.0/24\"\n  # Additional attributes omitted\n}",
+    "sources": "infra/terraform/main.tf, resource references, depends_on and force_destroy; HashiCorp configuration-language documentation"
+  },
+  {
+    "title": "State management, modules and workspaces",
+    "paragraphs": [
+      "Terraform state maintains the association between configuration addresses and actual infrastructure objects. The repository contains no backend block, so the current configuration uses local state by default. The application backup bucket does not become a Terraform backend simply because Terraform created it. Backend initialization requires a separate, explicit configuration decision.",
+      "State and saved plans can contain sensitive values. Git ignore rules help prevent routine commits, but the files still require access protection and backup. Team work introduces concurrency concerns, so a future remote backend should include suitable locking, versioning and restricted access. The backend itself should be bootstrapped separately from the infrastructure it tracks.",
+      "The existing Terraform directory is one root module. Reusable child modules could separate networking, compute and backup storage while exposing deliberate inputs and outputs. Module extraction should preserve resource tracking, with planned state moves where necessary. Creating multiple files alone does not constitute reusable module architecture.",
+      "Workspaces can separate state instances for selected configurations, but environment isolation also needs deliberate naming and access boundaries. The current backup-bucket name includes project, account and region rather than a workspace name. Reusing identical inputs across workspaces could therefore cause name collisions. A syllabus demonstration should use distinct environment inputs, explain state selection and show the resulting plan rather than merely list a workspace command."
+    ],
+    "rows": [
+      [
+        "Topic",
+        "Current state and planned enhancement"
+      ],
+      [
+        "Backend",
+        "Local default; remote backend proposed"
+      ],
+      [
+        "State handling",
+        "Ignored by Git; operational procedure needs evidence"
+      ],
+      [
+        "Modules",
+        "Single root module; reusable children proposed"
+      ],
+      [
+        "Workspaces",
+        "No documented demonstration"
+      ],
+      [
+        "Naming",
+        "Environment-specific project names required for isolation"
+      ]
+    ],
+    "code": null,
+    "sources": "infra/terraform/versions.tf; main.tf; .gitignore; HashiCorp, State, https://developer.hashicorp.com/terraform/language/state"
+  },
+  {
+    "title": "Terraform execution workflow and outputs",
+    "paragraphs": [
+      "Before provisioning, the operator needs a suitable Terraform installation, authorized AWS credentials and reviewed input values. The example tfvars file should be copied to a private terraform.tfvars file, then edited for the operator's real public IPv4 address and a verified K3s release. Validation checks syntax and internal consistency; it does not guarantee account permissions or successful cloud operations.",
+      "Initialization prepares the provider and selected backend. Formatting provides consistent source layout. A saved plan records proposed changes for inspection, and applying that saved plan executes the reviewed proposal. The plan and state should remain private because they may include sensitive infrastructure information.",
+      "The outputs provide instance_id, public_ip, backup_bucket and an SSM connect_command. They support the handoff to deployment and backup procedures. For example, INSTANCE_ID becomes a deployment input and BACKUP_BUCKET identifies the upload destination. Outputs reduce manual copying from the console, but they do not prove that services on the instance are healthy.",
+      "The commands below are a reproducible procedure rather than a log of completed AWS actions. This documentation task did not run terraform apply or destroy. A future evidence record should save the reviewed plan, selected region, final outputs and timestamp while redacting sensitive data. Cleanup should account for database retention and the nonempty versioned backup bucket before removing the server."
+    ],
+    "rows": null,
+    "code": "cd infra/terraform\ncp terraform.tfvars.example terraform.tfvars\n# Edit operator IP and verified K3s release\nterraform init\nterraform fmt -check\nterraform validate\nterraform plan -out=review.tfplan\nterraform apply review.tfplan\nterraform output",
+    "sources": "infra/terraform/variables.tf; outputs.tf; .gitignore; Terraform workflow and plan documentation"
+  },
+  {
+    "title": "First deployment and cloud verification",
+    "paragraphs": [
+      "The first application deployment requires work beyond provisioning EC2. After confirming SSM and K3s health, the operator must make the repository or equivalent deployment assets available on the node. The Kubernetes client must use the node kubeconfig, and the application must receive an image reference the cluster can pull.",
+      "deploy-k8s.sh applies the namespace, creates school-secrets through the helper, substitutes the requested image into the rendered manifests and applies the result. It waits for the database StatefulSet and API Deployment to roll out. The helper reads the environment file and transmits Secret content through standard input rather than placing values in command arguments.",
+      "Ingress requires the school-tls Secret and hostname resolution for school.local. These prerequisites are separate from Terraform. A private image registry also needs pull credentials, which the current manifests do not provide. For an initial demo, choose an authorized image-access arrangement and verify it explicitly rather than assume that publication alone makes an image reachable.",
+      "The later CI deployment path assumes that school-api already exists. It updates the image via SSM and waits for rollout; it does not create the initial manifests or database. A credible cloud demonstration should therefore record both the first-deployment steps and a later image update. Verify readiness, an authorized application request and an unauthorized request after each meaningful deployment change."
+    ],
+    "rows": [
+      [
+        "Stage",
+        "Required verification"
+      ],
+      [
+        "EC2 bootstrap",
+        "cloud-init completion, SSM online, K3s healthy"
+      ],
+      [
+        "Initial workload",
+        "Secrets and image available, pods ready"
+      ],
+      [
+        "Ingress",
+        "Hostname and certificate correctly configured"
+      ],
+      [
+        "Application",
+        "Readiness and attendance behavior"
+      ],
+      [
+        "Subsequent release",
+        "Digest update and rollout result"
+      ]
+    ],
+    "code": null,
+    "sources": "scripts/deploy-k8s.sh; scripts/k8s-secret.py; scripts/deploy-ssm.py; k8s/ingress.yaml; infra/terraform/outputs.tf"
+  },
+  {
+    "title": "Continuous integration and image delivery",
+    "paragraphs": [
+      "The GitHub Actions workflow defines verification, Kubernetes testing, publication and optional deployment jobs. Verification includes Ruff lint and formatting, API tests, a PostgreSQL test pass, dependency auditing, Terraform formatting/validation and rendering of the Kubernetes configuration. Compose integration also exercises application behavior and recovery procedures.",
+      "The Kubernetes job depends on verification. It creates a Kind cluster, builds and loads a local image, deploys the manifests and executes smoke tests through a port-forwarded service. It then deletes an API pod and waits for replacement. This is useful cluster evidence when the workflow actually runs, but it differs from evidence on the Terraform-managed AWS node.",
+      "The publish job runs on main outside pull requests after the required jobs pass. It pushes to GHCR, tags the image using the commit and records a digest. The deployment job uses GitHub OIDC authentication when AWS_ROLE_ARN is configured. It also expects AWS_REGION and AWS_INSTANCE_ID settings and an existing workload.",
+      "deploy-ssm.py validates the image digest form and instance ID, records the previous image and sends kubectl commands through Systems Manager. If rollout fails, it attempts to restore the earlier image. This rollback concerns the application image; database compatibility remains a separate responsibility. No hosted pipeline success or release digest is invented in this report. The actual observed validation is the local test run described later."
+    ],
+    "rows": [
+      [
+        "Job",
+        "Role"
+      ],
+      [
+        "verify",
+        "Static checks, API checks, infrastructure validation and Compose recovery"
+      ],
+      [
+        "kubernetes",
+        "Kind deployment, smoke requests and pod replacement"
+      ],
+      [
+        "publish",
+        "GHCR release and digest recording"
+      ],
+      [
+        "deploy",
+        "Optional OIDC/SSM image update with rollback attempt"
+      ]
+    ],
+    "code": null,
+    "sources": ".github/workflows/ci.yml; scripts/ci-compose.sh; scripts/deploy-ssm.py"
+  },
+  {
+    "title": "Monitoring, logging and operational signals",
+    "paragraphs": [
+      "The application exposes different signals for different failure questions. /health confirms that the HTTP process responds. /ready attempts a database query and returns HTTP 503 when connectivity fails. This lets an operator distinguish a dependency outage from a process that no longer responds, and lets Kubernetes gate traffic without continually restarting an otherwise healthy API process.",
+      "Request middleware records a request ID, elapsed time and request metadata. Prometheus counters track requests by method, route and status, while a histogram records request duration by route. The metrics endpoint allows collection without exposing private bearer token values in the report. Operational summaries and audit routes provide additional teacher-visible information.",
+      "The optional Compose monitoring file starts Prometheus and Grafana, with services bound to localhost ports 9090 and 3000. Prometheus scrapes app:8000 every fifteen seconds. Alert rules cover an unreachable scrape target and an elevated server-error ratio. These are configured rules, not evidence that notifications have reached an operator.",
+      "Nagios is absent from the current implementation. Prometheus/Grafana demonstrate monitoring concepts, but the course explicitly asks for Nagios installation, configuration, plugins and interface use. The proposed extension should add those demonstrations while retaining the existing metrics. This report keeps the two monitoring approaches distinct so that course coverage is not overstated."
+    ],
+    "rows": [
+      [
+        "Signal",
+        "What it establishes"
+      ],
+      [
+        "/health",
+        "API process can respond"
+      ],
+      [
+        "/ready",
+        "Database query succeeds"
+      ],
+      [
+        "/metrics",
+        "Request counters and timing measurements"
+      ],
+      [
+        "Request ID",
+        "Correlation across API response and logs"
+      ],
+      [
+        "Nagios",
+        "Proposed course-specific extension"
+      ]
+    ],
+    "code": null,
+    "sources": "app/main.py; compose.monitoring.yaml; monitoring/prometheus.yml; monitoring/alerts.yml; supplied INT333 syllabus"
+  },
+  {
+    "title": "Backup, restoration and recovery procedures",
+    "paragraphs": [
+      "The repository provides backup and restore paths for both Compose and Kubernetes. The Kubernetes backup script executes pg_dump inside db-0, writes to a temporary SQL file with restrictive permissions and renames it after success. The S3 upload wrapper sends that file to the database prefix of the Terraform output bucket using server-side encryption.",
+      "Terraform configures the destination bucket with public access blocking, versioning, AES256 encryption and a deny rule for insecure transport. The node role may list the bucket and read/write database objects. No automated schedule or lifecycle retention rule appears in the configuration, so a manual backup capability should not be presented as a scheduled backup service.",
+      "The Kubernetes restore script scales the API Deployment to zero, waits for API pods to disappear and runs psql with ON_ERROR_STOP and a single transaction. An exit trap restores the previous replica count. This reduces concurrent writes during restoration, while a failure still needs investigation before the system can be considered recovered.",
+      "A restore demonstration should create a known synthetic record, take a backup, change or remove test data, restore and compare the expected content. Readiness and row counts are useful but should be accompanied by an application-level read. The report does not assign recovery-time or recovery-point guarantees because no timed recovery experiment was performed. Those values require measured observations and an agreed backup schedule."
+    ],
+    "rows": [
+      [
+        "Artifact",
+        "Responsibility"
+      ],
+      [
+        "backup-k8s.sh",
+        "Create local SQL backup"
+      ],
+      [
+        "s3-backup.sh",
+        "Upload to protected S3 prefix"
+      ],
+      [
+        "restore-k8s.sh",
+        "Quiesce API and restore database"
+      ],
+      [
+        "S3 versioning",
+        "Preserve object versions"
+      ],
+      [
+        "Remaining work",
+        "Schedule, retention, off-node recovery drill"
+      ]
+    ],
+    "code": null,
+    "sources": "scripts/backup-k8s.sh; scripts/s3-backup.sh; scripts/restore-k8s.sh; infra/terraform/main.tf; docs/runbook.md"
+  },
+  {
+    "title": "Test strategy and observed local results",
+    "paragraphs": [
+      "A local test run on 7 December 2026 executed .venv/bin/python -m pytest -q against the default temporary SQLite test database. The result was seven passed tests with thirteen warnings, completing in 0.50 seconds. This is genuine local test evidence for the reviewed working copy, not a claim about Docker, PostgreSQL, hosted CI or AWS deployment.",
+      "The tests cover missing or insufficient write permissions, class membership and duplicate prevention. Batch tests check transaction rollback, normalized session strings and validation. A concurrent duplicate test expects one create and one conflict, with only one audit event. Other tests cover CSV export, audit/operations permissions, static files, metrics and request IDs.",
+      "The readiness-failure test replaces database connection behavior with an OperationalError. It expects readiness to return 503 while liveness remains 200. This simulated dependency failure checks the application contract, while a real database outage in Compose or Kubernetes is a separate integration experiment.",
+      "Warnings concern the HTTP test-client integration and Python's deprecated default SQLite date adapter. They do not turn the seven passes into failures, but they should guide future dependency maintenance. The configured workflow contains a PostgreSQL test pass and recovery checks; those results remain unverified in this report because the hosted workflow and Docker stack were not executed as part of report preparation."
+    ],
+    "rows": [
+      [
+        "Test group",
+        "Observed local coverage"
+      ],
+      [
+        "Authorization",
+        "Missing token and denied ownership/role writes"
+      ],
+      [
+        "Integrity",
+        "Duplicates, concurrent conflict and batch atomicity"
+      ],
+      [
+        "Read/export",
+        "CSV, audit and operations permissions"
+      ],
+      [
+        "Operations",
+        "Static UI, metrics, request ID and readiness failure"
+      ],
+      [
+        "Result",
+        "7 passed; 13 warnings; default SQLite environment"
+      ]
+    ],
+    "code": null,
+    "sources": "tests/test_api.py; local pytest output captured 7 December 2026; .github/workflows/ci.yml"
+  },
+  {
+    "title": "Evidence register and demonstration plan",
+    "paragraphs": [
+      "Evidence should identify what ran, where it ran and what the result proves. The verified local launcher observation from the earlier session showed a ready response, HTTP 200 for the frontend and an authenticated class-list response. That observation establishes the local SQLite path at that time, and does not establish current cloud deployment health.",
+      "The new pytest run provides a repeatable local behavior check for the reviewed source. Source inspection also confirms the existence of Terraform definitions, workload manifests, monitoring configuration and CI jobs. Configuration evidence is useful, but it remains separate from execution evidence such as a reviewed cloud plan or a completed recovery drill.",
+      "A presentation should progress through the user workflow, authorization checks and deployment layers. For Terraform, show the input file with private values hidden, the resource relationships, a real plan when available and the outputs after an authorized apply. For operations, show readiness during a controlled fault and successful restoration using synthetic data.",
+      "Keep evidence filenames linked to a date and revision. Record image digests, command exit status and the environment rather than only screenshots of green icons. Never fabricate pipeline URLs, AWS instance IDs, load-test charts or console captures. Any unperformed experiment should remain explicitly pending in the submission until Aman completes and reviews it."
+    ],
+    "rows": [
+      [
+        "Evidence item",
+        "Status for this report"
+      ],
+      [
+        "Local API/frontend readiness",
+        "Observed in earlier local run"
+      ],
+      [
+        "Local pytest",
+        "Observed: 7 passes on 7 December 2026"
+      ],
+      [
+        "Terraform AWS plan/apply",
+        "Not executed for this report"
+      ],
+      [
+        "Hosted CI and image digest",
+        "Configured; no verified run attached"
+      ],
+      [
+        "Cloud restore and failure drill",
+        "Procedure available; execution pending"
+      ]
+    ],
+    "code": null,
+    "sources": "Earlier local run in this project session; tests/test_api.py; local pytest output; README.md evidence section"
+  },
+  {
+    "title": "INT333 syllabus alignment",
+    "paragraphs": [
+      "The supplied syllabus is INT333: DevOps Advance Configuration Management for session 2026-27. Units I and II cover Puppet basics and advanced configuration management. Unit III covers Nagios monitoring. Unit IV covers Terraform, including dependencies, state, modules, workspaces and integration with Ansible. Units V and VI cover Ansible architecture, inventories, roles and playbooks.",
+      "The current project maps most directly to Terraform provisioning and to the sample web application needed for monitoring and deployment experiments. It also supplies additional Docker, Kubernetes and CI/CD material. These additions strengthen the operational setting, but they do not substitute for the specific Puppet, Nagios and Ansible demonstrations named in the syllabus.",
+      "Practical 14 asks for Terraform setup and basic cloud provisioning. Practical 15 asks for Terraform plus Ansible configuration. The configuration supports the former in design, with live cloud evidence still needed; the latter remains proposed. No Puppet manifests, Nagios object definitions or Ansible inventory/playbooks were found in the reviewed source tree.",
+      "The syllabus does not specify a minimum count of business microservices. If a teacher separately requires one or two services, the project must satisfy that instruction as an additional assessment condition. The current one-backend architecture should be described accurately, and the proposed separation into two business services should remain a future design until implemented and demonstrated."
+    ],
+    "rows": [
+      [
+        "Syllabus unit",
+        "Current alignment"
+      ],
+      [
+        "I-II Puppet",
+        "Missing implementation; extension proposed"
+      ],
+      [
+        "III Nagios",
+        "Existing metrics use other tools; Nagios proposed"
+      ],
+      [
+        "IV Terraform",
+        "Substantial configuration; execution and advanced topics need evidence"
+      ],
+      [
+        "V-VI Ansible",
+        "No current implementation"
+      ],
+      [
+        "Practical 15",
+        "Terraform-to-Ansible handoff proposed"
+      ]
+    ],
+    "code": null,
+    "sources": "Supplied INT333 syllabus PDF, pages 1-2; repository tree; infra/terraform/*.tf"
+  },
+  {
+    "title": "Proposed two-service application design",
+    "paragraphs": [
+      "A defensible two-service extension would separate the Student/Class Service from the Attendance Service. The first would own students, class membership and teacher assignments. The second would own attendance sessions, attendance records and related audit events. Each service would have its own container image, deployment configuration, health endpoints and tests.",
+      "The Attendance Service would validate the caller and request membership or assignment information through the Student/Class Service API. It should use bounded timeouts and explicit error handling. A roster-service outage must produce a controlled response rather than an unhandled exception or an authorization bypass. Cached reference data, if introduced later, would need an explicit freshness rule.",
+      "Data ownership should remain separate. A classroom setup may share a PostgreSQL server, but each service should have a distinct database or schema and credentials, without direct writes to the other service's tables. Attendance and its audit event can remain in the same service transaction, preserving an existing integrity property.",
+      "This is a proposal, not a description of the reviewed code. Splitting endpoint files inside the same process or increasing replicas would not establish independent deployment. Acceptance evidence should show separate builds, service-to-service communication, independent image updates and a controlled failure of one service. The goal is a clear business boundary with demonstrable behavior, not additional containers added only to increase a count."
+    ],
+    "rows": [
+      [
+        "Proposed service",
+        "Owned responsibility"
+      ],
+      [
+        "Student/Class Service",
+        "Roster, membership and teacher assignment"
+      ],
+      [
+        "Attendance Service",
+        "Session attendance and attendance audit"
+      ],
+      [
+        "Communication",
+        "Authenticated API contract with timeouts"
+      ],
+      [
+        "Deployment evidence",
+        "Separate images and independent rollouts"
+      ],
+      [
+        "Failure evidence",
+        "Controlled behavior when dependency is unavailable"
+      ]
+    ],
+    "code": null,
+    "sources": "Proposed design based on app/main.py; Microsoft Azure Architecture Center, Microservices architecture style, https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/microservices"
+  },
+  {
+    "title": "Proposed Terraform and Ansible integration",
+    "paragraphs": [
+      "Ansible can provide the configuration-management layer that the course expects after Terraform provisions infrastructure. Terraform should continue to own AWS network, IAM, compute and backup resources. Ansible would consume reviewed outputs and manage selected operating-system settings and application deployment tasks. This reduces the need to extend the startup shell script indefinitely.",
+      "A proposed inventory would identify the managed node, with environment variables kept separate from secrets. Roles could prepare required packages, configure the application runtime and deploy the selected image/manifests. Templates would render configuration files, and handlers would restart only the services affected by changed configuration. A second execution should converge without unnecessary changes.",
+      "The existing security group permits HTTPS only and provides no SSH rule. Therefore a default SSH-based Ansible example would not work unchanged. The implementation must deliberately choose an SSM-capable connection with its dependencies and permissions, or an explicitly authorized restricted management path. The report does not silently add an open SSH port to the design.",
+      "Practical evidence should include inventory verification, a successful playbook run, a repeat run showing appropriate idempotence and a deployment health check. Proposed playbooks are not included as completed repository assets. Until they exist and run, this report describes the integration as planned work for Units V-VI and Practical 15."
+    ],
+    "rows": [
+      [
+        "Proposed role",
+        "Responsibility"
+      ],
+      [
+        "base",
+        "Selected packages and configuration prerequisites"
+      ],
+      [
+        "runtime",
+        "K3s or chosen application runtime configuration"
+      ],
+      [
+        "application",
+        "Secrets handoff, manifests and image rollout"
+      ],
+      [
+        "monitoring",
+        "Course-specific Nagios installation/configuration"
+      ],
+      [
+        "Verification",
+        "First-run changes and repeat-run convergence"
+      ]
+    ],
+    "code": null,
+    "sources": "Proposed extension; supplied INT333 syllabus; Ansible Community Documentation, Ansible playbooks, https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html"
+  },
+  {
+    "title": "Proposed Puppet and Nagios demonstrations",
+    "paragraphs": [
+      "Puppet coverage can be added as a controlled configuration-management experiment rather than assigning every automation tool the same resources. A separate learning VM could host a Puppet server/agent demonstration, with a small custom module managing a package, configuration file and service. Facts and templates could make a value depend on the managed node's attributes.",
+      "The experiment should show catalog application, a deliberate drift and restoration of the declared setting. Master-agent coverage requires evidence of communication and certificate exchange, while puppet apply alone demonstrates local resource application. These are different syllabus outcomes and should not be conflated. No Puppet implementation exists in the reviewed project.",
+      "Nagios would add the monitoring tool specified in Unit III. A proposed custom Python or Bash plugin could check /ready, use a short timeout and map normal, failed and indeterminate observations to the appropriate monitoring state. Host/service definitions, retry behavior and the web interface would make the monitoring experiment visible to an assessor.",
+      "The failure drill should stop only the synthetic demo database, observe failed readiness and a Nagios service-state transition, then restart the database and verify recovery. Current Prometheus rules can remain for metrics, but they should not be relabelled as Nagios. Tool ownership should be documented so Puppet and Ansible do not repeatedly overwrite one another's files or service settings."
+    ],
+    "rows": [
+      [
+        "Extension",
+        "Evidence to collect"
+      ],
+      [
+        "Puppet module",
+        "Manifest, declared resources and application output"
+      ],
+      [
+        "Master-agent",
+        "Certificate exchange and agent connectivity"
+      ],
+      [
+        "Dynamic config",
+        "Fact/template-driven value"
+      ],
+      [
+        "Nagios plugin",
+        "Healthy, failure and timeout observations"
+      ],
+      [
+        "Nagios UI",
+        "Host/service state, acknowledgement or downtime and recovery"
+      ]
+    ],
+    "code": null,
+    "sources": "Proposed extension; supplied INT333 syllabus, Units I-III and Practicals 2-10; Nagios Documentation, https://www.nagios.org/documentation/"
+  },
+  {
+    "title": "Risks, improvement priorities and conclusion",
+    "paragraphs": [
+      "The implemented project provides a coherent application and a substantial Terraform foundation. It connects authorization and database integrity with container deployment, Kubernetes workload definitions and cloud provisioning. The observed local tests support several behavior claims, while the report consistently separates that evidence from unexecuted cloud and pipeline procedures.",
+      "The highest-priority technical risk is the single-node data boundary. Node replacement or storage loss can affect PostgreSQL even when API replicas exist. Tested off-node backup/restore, deliberate storage selection and reviewed replacement plans should precede claims of resilience. Demo authentication and startup schema creation are also suitable improvement targets before real institutional use.",
+      "For this course, the first improvement is a working Terraform-to-Ansible handoff, followed by Nagios and a focused Puppet experiment. If the teacher requires two microservices, separate the roster and attendance responsibilities and prove independent deployment. Terraform child modules, workspaces and remote state should be demonstrated with safe environment naming and genuine plan evidence.",
+      "The conclusion is therefore qualified but positive: the school attendance project is suitable as a Terraform-centered academic case study, and it has a clear path toward broader INT333 alignment. A strong submission will include the actual implementation, candid limitations and reviewed evidence under Aman's name, rather than claim tools or experiments that have not yet been completed."
+    ],
+    "rows": [
+      [
+        "Priority",
+        "Action and completion evidence"
+      ],
+      [
+        "1",
+        "Protect data and verify restore after node loss/replacement"
+      ],
+      [
+        "2",
+        "Implement and demonstrate Terraform plus Ansible"
+      ],
+      [
+        "3",
+        "Add independently deployable services if required"
+      ],
+      [
+        "4",
+        "Demonstrate Nagios and Puppet course outcomes"
+      ],
+      [
+        "5",
+        "Update documentation and attach actual cloud/CI records"
+      ]
+    ],
+    "code": null,
+    "sources": "Synthesis of reviewed implementation, local pytest observations and supplied INT333 syllabus"
+  }
+]
